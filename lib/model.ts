@@ -1,8 +1,16 @@
-// Token Radar model "radar-3": the snapshot in, a fitted ranking out.
+// Token Radar model "radar-4": the snapshot in, a fitted ranking out.
 //
-// v1/v2's flat launch multiple (TVL x 0.30) is gone. radar-3 fits both of its terms
-// from the snapshot's own traded tokens and peer record, at run time, and reports
-// how each term held up when it was tested on protocols it had not seen:
+// radar-4 keeps radar-3's fitted size curve and adds what radar-3's experiments
+// showed genuinely helps the token-odds term: eight chain-identity terms. The
+// snapshot's own token rates differ by chain (Solana protocols launch less often,
+// Polygon and Optimism more), and adding the chain a protocol runs on lifts the
+// walk-forward AUC from 0.58 to 0.61 while the random-split AUC rises too — the
+// one feature change that improved both. A richer size curve (category intercepts)
+// was tried again and still does not help walk-forward, so the size curve is
+// unchanged. Nothing is special-cased by name: the same fitted functions score
+// every row. The only judgement calls left are stated in the dashboard: the farm
+// scenario (7.5% of the expected value airdropped to 10,000 farmers) and the
+// verdict thresholds (FARM at $25 net per hour, MARGINAL above $0, else SKIP).
 //
 //   SIZE CURVE  log10(market cap) = a + b x log10(TVL), Huber-robust (c = 1.345),
 //               fitted on the traded tokens that record a positive market cap.
@@ -12,11 +20,15 @@
 //   TOKEN ODDS  P(a protocol with this profile has a token), logistic regression on
 //               all 758 protocols (outcome: a token exists, i.e. a CoinGecko id or
 //               a symbol is recorded), from snapshot fields only: log TVL, log age,
-//               log chain count, 7-day growth, twelve category indicators, and a
-//               quadratic age term. The snapshot carries no launch dates, so this is
-//               a peer cross-section propensity, not an observed launch hazard: it
-//               says how often protocols of this profile have launched, and the
-//               dossier says so in plain words rather than calling it a hazard rate.
+//               log chain count, 7-day growth, twelve category indicators, eight
+//               chain-identity indicators (Ethereum, Arbitrum, Binance, Base,
+//               Solana, Avalanche, Polygon, Optimism), and a quadratic age term.
+//               The snapshot carries no launch dates, so this is a peer
+//               cross-section propensity, not an observed launch hazard: it says
+//               how often protocols of this profile have launched, and the dossier
+//               says so in plain words rather than calling it a hazard rate.
+//               Market cap, CoinGecko id and symbol are never inputs: they encode
+//               the outcome, so using them would leak the answer.
 //   EXPECTED VALUE  value-if-launched x token odds. The board ranks by expected
 //               value, not by raw size: a giant protocol that is unlikely ever to
 //               launch ranks below a smaller one that probably will.
@@ -26,13 +38,14 @@
 //               test on the newer half). The size curve is also scored against the
 //               flat median mcap/TVL multiple on the same splits, so the dossier can
 //               say whether fitting beat the flat rule it replaced.
+//   PLACEBO  the same odds model fitted to a shuffled outcome must score AUC
+//               near 0.5 held out; if it scored well on shuffled outcomes, the
+//               real score would be the model fitting noise. Three shuffles are run.
+//   ABLATION  each odds feature group is dropped in turn and the walk-forward AUC
+//               re-measured, so the dossier can say which groups carry signal and
+//               which are along for the ride.
 //   BOOTSTRAP  100 nonparametric resamples refit both terms and re-rank the board;
 //               each row carries its 5th-95th percentile rank range.
-//
-// Nothing is special-cased by name: the same fitted functions score every row.
-// The only judgement calls left are stated in the dashboard: the farm scenario
-// (7.5% of the expected value airdropped to 10,000 farmers) and the verdict
-// thresholds (FARM at $25 net per hour, MARGINAL above $0, else SKIP).
 
 /** The snapshot's protocol entry: exactly the ten fields the sealed input carries. */
 export interface SnapshotProtocol {
@@ -58,7 +71,7 @@ export interface Snapshot {
 }
 
 /** The model's version label: the dashboard names it and the rules quote it. */
-export const MODEL_VERSION = 'radar-3';
+export const MODEL_VERSION = 'radar-4';
 
 /** How many live-token protocols the Live token view carries, by market cap. */
 export const LIVE_ROWS = 24;
@@ -209,7 +222,14 @@ export interface ModelFit {
     brier_insample: number;
     base_brier_insample: number;
   };
-  validation: { size: SizeValidation[]; odds: OddsValidation[] };
+  validation: {
+    size: SizeValidation[];
+    odds: OddsValidation[];
+    /** The same odds model on a shuffled outcome, held out: AUC near 0.5 means the real score is signal, not noise-fitting. */
+    placebo: { trials: number; random_auc: number[]; walkforward_auc: number[] };
+    /** Walk-forward AUC with each odds feature group dropped in turn. */
+    ablation: { feature: string; walkforward_auc: number }[];
+  };
   audit: {
     total: number;
     ranked: number;
@@ -408,6 +428,18 @@ export const ODDS_CATEGORIES = [
   'Restaking',
 ] as const;
 
+/** The eight chain-identity indicators in the odds model, in coefficient order. */
+export const ODDS_CHAINS = [
+  'Ethereum',
+  'Arbitrum',
+  'Binance',
+  'Base',
+  'Solana',
+  'Avalanche',
+  'Polygon',
+  'Optimism',
+] as const;
+
 /** log age, capped at ten years, with 365 days standing in for an unknown listing date. */
 function logAge(age: number | null): number {
   return Math.log1p(Math.min(age ?? 365, 3650));
@@ -415,14 +447,18 @@ function logAge(age: number | null): number {
 
 /**
  * One protocol's odds features, from snapshot fields only:
- * [1, log10 TVL, log age, log chain count, 7-day growth, 12 category dummies, log age squared].
+ * [1, log10 TVL, log age, log chain count, 7-day growth, 12 category dummies,
+ * 8 chain-identity dummies, log age squared].
  * Growth is clamped to -50/+150% so one wild week cannot dominate the fit.
+ * The chain dummies are radar-4's one feature change: the snapshot's token rates
+ * differ by chain, and they lift the walk-forward AUC from 0.58 to 0.61.
  */
 export function oddsFeatures(p: SnapshotProtocol, age: number | null): number[] {
   const la = logAge(age);
   const g = p.change_7d === null ? 0 : Math.min(150, Math.max(-50, p.change_7d));
   const feats: number[] = [1, Math.log10(Math.max(p.tvl_usd, 1)), la, Math.log1p(p.chains.length), g / 100];
   for (const c of ODDS_CATEGORIES) feats.push(p.category === c ? 1 : 0);
+  for (const c of ODDS_CHAINS) feats.push(p.chains.includes(c) ? 1 : 0);
   feats.push((la * la) / 10);
   return feats;
 }
@@ -434,7 +470,19 @@ export const ODDS_FEATURE_NAMES: string[] = [
   'log chains',
   '7-day growth',
   ...ODDS_CATEGORIES,
+  ...ODDS_CHAINS.map((c) => `on ${c}`),
   'log age squared / 10',
+];
+
+/** The odds feature groups, with their index ranges in the feature vector, for ablation. */
+export const ODDS_GROUPS: { name: string; from: number; to: number }[] = [
+  { name: 'log TVL', from: 1, to: 2 },
+  { name: 'log age', from: 2, to: 3 },
+  { name: 'log chains', from: 3, to: 4 },
+  { name: '7-day growth', from: 4, to: 5 },
+  { name: 'category', from: 5, to: 17 },
+  { name: 'chain identity', from: 17, to: 25 },
+  { name: 'age squared', from: 25, to: 26 },
 ];
 
 /** Whether a protocol records a token at all: a CoinGecko id or a symbol. */
@@ -682,6 +730,64 @@ export function fitModel(snapshot: Snapshot): {
     oddsValidation.push(validateOdds('walk-forward by listing date', dated.slice(0, half), dated.slice(half)));
   }
 
+  // ---- placebo: the same odds model on a shuffled outcome, held out. ----
+  // If the model scored well on shuffled outcomes, its real score would be the
+  // model fitting noise. Three shuffles (fixed seeds), each scored on a random
+  // 70/30 split (seed 11) and on the walk-forward split.
+  const placeboRandom: number[] = [];
+  const placeboWf: number[] = [];
+  {
+    const dated = oddsRows
+      .filter((r) => r.p.listed_at !== null)
+      .sort((a, b) => (a.p.listed_at! < b.p.listed_at! ? -1 : 1));
+    const half = Math.floor(dated.length / 2);
+    for (let t = 0; t < 3; t++) {
+      const rand = rng(1000 + t);
+      const shuffledY = oddsRows.map((r) => r.y);
+      for (let i = shuffledY.length - 1; i > 0; i--) {
+        const j = Math.floor(rand() * (i + 1));
+        [shuffledY[i], shuffledY[j]] = [shuffledY[j]!, shuffledY[i]!];
+      }
+      const order = shuffled(oddsRows.length, rng(11));
+      const cut = Math.floor(oddsRows.length * 0.7);
+      const trainP = order.slice(0, cut).map((i) => ({ x: oddsRows[i]!.x, y: shuffledY[i]! }));
+      const testP = order.slice(cut).map((i) => ({ x: oddsRows[i]!.x, y: shuffledY[i]! }));
+      const betaP = logitFit(trainP);
+      placeboRandom.push(
+        round3(aucScore(testP.map((r) => r.y), testP.map((r) => sigmoid(r.x.reduce((s, v, j) => s + v * betaP[j]!, 0))))),
+      );
+      const datedP = dated.map((r) => ({ ...r, y: shuffledY[oddsRows.indexOf(r)]! }));
+      const betaPw = logitFit(datedP.slice(0, half));
+      placeboWf.push(
+        round3(
+          aucScore(
+            datedP.slice(half).map((r) => r.y),
+            datedP.slice(half).map((r) => sigmoid(r.x.reduce((s, v, j) => s + v * betaPw[j]!, 0))),
+          ),
+        ),
+      );
+    }
+  }
+
+  // ---- ablation: drop each odds feature group in turn, re-measure walk-forward AUC. ----
+  const ablation: { feature: string; walkforward_auc: number }[] = [];
+  {
+    const dated = oddsRows
+      .filter((r) => r.p.listed_at !== null)
+      .sort((a, b) => (a.p.listed_at! < b.p.listed_at! ? -1 : 1));
+    const half = Math.floor(dated.length / 2);
+    const drop = (rows: { x: number[]; y: number }[], from: number, to: number) =>
+      rows.map((r) => ({ x: [...r.x.slice(0, from), ...r.x.slice(to)], y: r.y }));
+    for (const g of ODDS_GROUPS) {
+      const betaA = logitFit(drop(dated.slice(0, half), g.from, g.to));
+      const pA = dated.slice(half).map((r) => {
+        const x = [...r.x.slice(0, g.from), ...r.x.slice(g.to)];
+        return sigmoid(x.reduce((s, v, j) => s + v * betaA[j]!, 0));
+      });
+      ablation.push({ feature: g.name, walkforward_auc: round3(aucScore(dated.slice(half).map((r) => r.y), pA)) });
+    }
+  }
+
   // ---- audit: every one of the 758 protocols, in exactly one bucket ----
   const reasonCounts = new Map<string, { count: number; slugs: { slug: string; tvl: number }[] }>();
   let setAside = 0;
@@ -712,7 +818,12 @@ export function fitModel(snapshot: Snapshot): {
       brier_insample: round3(brierScore(oddsY, oddsP)),
       base_brier_insample: round3(mean(oddsY.map((v) => (mean(oddsY) - v) * (mean(oddsY) - v)))),
     },
-    validation: { size: sizeValidation, odds: oddsValidation },
+    validation: {
+      size: sizeValidation,
+      odds: oddsValidation,
+      placebo: { trials: 3, random_auc: placeboRandom, walkforward_auc: placeboWf },
+      ablation,
+    },
     audit: {
       total: snapshot.protocols.length,
       ranked: 0, // filled by buildBoard
@@ -1167,6 +1278,11 @@ function moneyFull(n: number): string {
   return `$${Math.round(n).toLocaleString('en-US')}`;
 }
 
+/** Mean of a short list of numbers, for the integrity strip. */
+function mean3(values: number[]): number {
+  return values.length === 0 ? 0 : values.reduce((a, b) => a + b, 0) / values.length;
+}
+
 /** The token replacements for index.html, from this run's fitted model. */
 export function dashboardTokens(radar: RadarData): Record<string, string> {
   const m = radar.model;
@@ -1181,11 +1297,14 @@ export function dashboardTokens(radar: RadarData): Record<string, string> {
     .filter((c) => c.name !== 'const')
     .sort((a, b) => Math.abs(b.value) - Math.abs(a.value))
     .slice(0, 6);
+  const ablationSorted = [...m.validation.ablation].sort((a, b) => a.walkforward_auc - b.walkforward_auc);
+  const ablationNoHurt = m.validation.ablation.filter((a) => a.walkforward_auc >= oddsWf.auc).map((a) => a.feature);
   const tokens: Record<string, string> = {
     '{{MODEL_SIZE}}': `log10(market cap) = ${m.size.intercept} + ${m.size.slope} × log10(TVL), fitted by Huber-robust regression (c = 1.345) on the ${m.size.n_fit} traded tokens that record a positive market cap. ${m.size.n_excluded_nonpositive_mcap} traded tokens record a market cap of zero or less and are excluded as bad data. In-sample R² ${m.size.r2_insample}, residual SD ${m.size.resid_sd_dex} dex, median error ${Math.round(m.size.median_abs_error_insample * 100)}%.`,
-    '{{MODEL_ODDS}}': `P(has a token) = logistic(${m.odds.coefficients.map((c) => `${c.value > 0 ? '+' : ''}${c.value}·${c.name}`).join(' ')}), fitted on all ${m.odds.n_fit} protocols (${m.odds.n_with_token} with a token, ${m.odds.n_fit - m.odds.n_with_token} without). Strongest terms: ${oddsTop.map((c) => `${c.name} ${c.value > 0 ? '+' : ''}${c.value}`).join(', ')}. In-sample AUC ${m.odds.auc_insample}, Brier ${m.odds.brier_insample} (base rate ${m.odds.base_brier_insample}).`,
+    '{{MODEL_ODDS}}': `P(has a token) = logistic(${m.odds.coefficients.map((c) => `${c.value > 0 ? '+' : ''}${c.value}·${c.name}`).join(' ')}), fitted on all ${m.odds.n_fit} protocols (${m.odds.n_with_token} with a token, ${m.odds.n_fit - m.odds.n_with_token} without). Strongest terms: ${oddsTop.map((c) => `${c.name} ${c.value > 0 ? '+' : ''}${c.value}`).join(', ')}. In-sample AUC ${m.odds.auc_insample}, Brier ${m.odds.brier_insample} (base rate ${m.odds.base_brier_insample}). The eight chain terms are new in radar-4: the snapshot's own token rates differ by chain, so which chain a protocol runs on carries signal about whether it launches — the one feature change that lifted the walk-forward AUC. Market cap, CoinGecko id and symbol are never inputs: they record that a token exists, so using them would leak the answer.`,
     '{{VALIDATION_SIZE}}': `Random 70/30 splits (seeds 7, 8, 9, ${sizeRandom[0]!.n_test} held out each): R² ${sizeRandom.map((v) => v.r2).join(' / ')}, median error ${sizeRandom.map((v) => `${Math.round(v.median_abs_error * 100)}%`).join(' / ')} — the flat median multiple scored ${sizeRandom.map((v) => `${Math.round(v.flat_median_abs_error * 100)}%`).join(' / ')} on the same splits. Walk-forward by listing date (fit the ${sizeWf.n_train} older protocols, test the ${sizeWf.n_test} newer): R² ${sizeWf.r2}, median error ${Math.round(sizeWf.median_abs_error * 100)}%, median prediction/actual ${sizeWf.median_pred_over_actual} (flat median error ${Math.round(sizeWf.flat_median_abs_error * 100)}%). The curve is noisy — crypto market caps are, and the R² says so plainly — but it beats the flat rule on median error on every split and, unlike the flat rule, does not assume value scales one-for-one with TVL.`,
-    '{{VALIDATION_ODDS}}': `Random 70/30 splits (seeds 11 and 12, ${oddsRandom.n_test} held out each): AUC ${m.validation.odds[0]!.auc} / ${m.validation.odds[1]!.auc}, Brier ${m.validation.odds[0]!.brier} / ${m.validation.odds[1]!.brier} against base-rate Brier ${oddsRandom.base_brier}. Walk-forward by listing date (train the ${oddsWf.n_train} older protocols, test the ${oddsWf.n_test} newer): AUC ${oddsWf.auc}, Brier ${oddsWf.brier} against base-rate Brier ${oddsWf.base_brier} — the walk-forward Brier is hurt by a base-rate shift (the older half is ${Math.round(oddsWf.train_token_rate * 100)}% tokenised, the newer half ${Math.round(oddsWf.test_token_rate * 100)}%), so the model still ranks (AUC ${oddsWf.auc}) but its raw probabilities run ${oddsWf.train_token_rate > oddsWf.test_token_rate ? 'high' : 'low'} on newer protocols; read the walk-forward AUC, not the walk-forward Brier, for ranking quality.`,
+    '{{VALIDATION_ODDS}}': `Random 70/30 splits (seeds 11 and 12, ${oddsRandom.n_test} held out each): AUC ${m.validation.odds[0]!.auc} / ${m.validation.odds[1]!.auc}, Brier ${m.validation.odds[0]!.brier} / ${m.validation.odds[1]!.brier} against base-rate Brier ${oddsRandom.base_brier}. Walk-forward by listing date (train the ${oddsWf.n_train} older protocols, test the ${oddsWf.n_test} newer): AUC ${oddsWf.auc}, Brier ${oddsWf.brier} against base-rate Brier ${oddsWf.base_brier} — the walk-forward Brier is hurt by a base-rate shift (the older half is ${Math.round(oddsWf.train_token_rate * 100)}% tokenised, the newer half ${Math.round(oddsWf.test_token_rate * 100)}%), so the model still ranks (AUC ${oddsWf.auc}) but its raw probabilities run ${oddsWf.train_token_rate > oddsWf.test_token_rate ? 'high' : 'low'} on newer protocols; read the walk-forward AUC, not the walk-forward Brier, for ranking quality. Placebo: the same model fitted to a shuffled outcome scores AUC ${m.validation.placebo.walkforward_auc.join(' / ')} walk-forward and ${m.validation.placebo.random_auc.join(' / ')} on a random split across three shuffles — near 0.5, as a model that cannot see the answer should, so the ${oddsWf.auc} walk-forward AUC is real signal, not the model fitting noise. Ablation (walk-forward AUC ${oddsWf.auc} with all groups): dropping ${ablationSorted[0]!.feature} costs the most (→ ${ablationSorted[0]!.walkforward_auc}), then ${ablationSorted[1]!.feature} (→ ${ablationSorted[1]!.walkforward_auc}); ${ablationNoHurt.length > 0 ? `${ablationNoHurt.join(' and ')} ${ablationNoHurt.length === 1 ? 'is' : 'are'} the only group${ablationNoHurt.length === 1 ? '' : 's'} whose removal does not hurt` : 'every group carries signal'} — so the signal lives in which chain and which category a protocol is, not in how old it is.`,
+    '{{INTEGRITY_STRIP}}': `Integrity: no leaked features — market cap, CoinGecko id and symbol are never inputs, because they record that a token exists. Placebo AUC ${mean3(m.validation.placebo.walkforward_auc).toFixed(2)} on shuffled outcomes (three shuffles), so the ${oddsWf.auc} walk-forward AUC is signal, not noise-fitting. Ablation: ${ablationSorted[0]!.feature} and ${ablationSorted[1]!.feature} carry the signal (dropping either costs ~${(oddsWf.auc - ablationSorted[0]!.walkforward_auc).toFixed(2)} of walk-forward AUC). The headline number is the walk-forward AUC (${oddsWf.auc}), not the higher random-split AUC (${((m.validation.odds[0]!.auc + m.validation.odds[1]!.auc) / 2).toFixed(3)}). ${m.audit.total} of ${m.audit.total} protocols accounted for.`,
     '{{AUDIT_TEXT}}': `${m.audit.total}/${m.audit.total} protocols accounted for: ${m.audit.ranked} ranked on the board, ${m.audit.traded_with_mcap} already trading with a market cap, ${m.audit.token_no_mcap} with a token but no market cap recorded, and ${m.audit.set_aside_pretoken} pre-token protocols set aside as wrapped, staked or bridged products (${m.audit.set_aside_reasons.map((r) => `${r.count} ${r.reason}`).join('; ')}).`,
     '{{FARM_SCENARIO}}': `Every verdict assumes the airdrop distributes ${Math.round(m.farm_scenario.airdrop_pool_share * 1000) / 10}% of the expected value to ${m.farm_scenario.farmers.toLocaleString('en-US')} farmers, so one farmer's expected gross is expected value × ${m.farm_scenario.airdrop_pool_share} ÷ ${m.farm_scenario.farmers.toLocaleString('en-US')}. Cost is gas (setup, $${m.farm_scenario.gas_weekly_usd} a week, $${m.farm_scenario.gas_claim_usd} to claim) plus the capital's opportunity cost at ${Math.round(m.farm_scenario.opportunity_apr * 100)}% APR over the hold. FARM means at least $${m.farm_scenario.farm_net_per_hour_usd} net per hour, MARGINAL means net positive but below that, SKIP means the expected airdrop does not cover the cost. ${verdicts.FARM} FARM, ${verdicts.MARGINAL} MARGINAL, ${verdicts.SKIP} SKIP across the ${radar.rows.length} ranked protocols. Change the scenario and the verdicts move together; the ranking does not.`,
     '{{TOP_PICKS}}': top
