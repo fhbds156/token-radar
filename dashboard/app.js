@@ -111,7 +111,7 @@
   $('picks').innerHTML = DATA.rows.slice(0, 5).map(function (r) {
     return '<li><button type="button" data-slug="' + esc(r.slug) + '"><b>#' + r.rank + ' ' + esc(r.name) + '</b>' +
       '<span>' + moneyFull(r.value_if_launched_usd) + ' if launched × ' + r.token_odds + ' odds = <strong>' + moneyFull(r.implied_value_usd) + '</strong> expected</span>' +
-      '<span>rank ' + r.rank_lo + '–' + r.rank_hi + ' · ' + verdictBadge(r.farm_verdict) + ' ' + moneyFull(r.farm_net_per_hour_usd) + '/hour net</span></button></li>';
+      '<span>rank ' + r.rank_lo + '–' + r.rank_hi + ' · ' + verdictBadge(r.farm_verdict) + ' ' + moneyFull(r.farm_net_per_hour_usd) + '/hr net</span></button></li>';
   }).join('');
 
   var categories = [...new Set(DATA.rows.map(function (r) { return r.category; }).filter(Boolean))].sort();
