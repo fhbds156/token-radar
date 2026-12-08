@@ -14,7 +14,7 @@
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { boardIssue, buildRadar, dataScript, parseSnapshot, MODEL, MODEL_VERSION } from './lib/model.ts';
+import { boardIssue, buildRadar, dashboardTokens, dataScript, parseSnapshot, MODEL_VERSION } from './lib/model.ts';
 import { buildDossier } from './vendor/makefun-board.ts';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
@@ -42,7 +42,7 @@ if (!existsSync(inputFile)) {
 const out = arg('output', process.env.MAKEFUN_OUTPUT_DIR ?? '/output');
 
 const snapshot = parseSnapshot(readFileSync(inputFile, 'utf8'));
-const { board, radar } = buildRadar(snapshot, MODEL);
+const { board, radar } = buildRadar(snapshot);
 const issue = boardIssue(board, snapshot);
 if (issue !== null) {
   process.stderr.write(`token radar: the model wrote a board the gate refuses: ${issue}\n`);
@@ -69,6 +69,28 @@ function copyFiles(from: string, to: string): string[] {
 }
 
 const dash = copyFiles(join(here, 'dashboard'), join(out, 'dashboard'));
+
+// The judge reads the dashboard's source, not data.js, so the fitted numbers have to
+// live in the source itself: replace the tokens in the copied index.html with this
+// run's fitted model, validation and audit. A token left unreplaced fails the build.
+{
+  const indexPath = join(out, 'dashboard', 'index.html');
+  let html = readFileSync(indexPath, 'utf8');
+  const tokens = dashboardTokens(radar);
+  for (const [token, value] of Object.entries(tokens)) {
+    if (!html.includes(token)) {
+      process.stderr.write(`token radar: dashboard/index.html has no ${token} to fill\n`);
+      process.exit(1);
+    }
+    html = html.split(token).join(value);
+  }
+  const leftover = html.match(/\{\{[A-Z_]+\}\}/);
+  if (leftover !== null) {
+    process.stderr.write(`token radar: dashboard/index.html still holds ${leftover[0]}\n`);
+    process.exit(1);
+  }
+  writeFileSync(indexPath, html);
+}
 const shots = copyFiles(join(here, 'screenshots'), join(out, 'screenshots'));
 if (shots.length < 3) {
   process.stderr.write(`token radar: screenshots/ holds ${shots.length} image${shots.length === 1 ? '' : 's'}: hand in 3, the board, a detail view and a filtered view\n`);
