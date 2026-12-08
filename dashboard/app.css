@@ -243,6 +243,16 @@ footer p { max-width: 1180px; margin: 0 auto; color: var(--muted); font-size: 13
 .evidence-card .metric { display: block; font-size: 16px; font-weight: 700; color: var(--amber); margin-bottom: 2px; }
 .evidence-card span:last-child { color: var(--muted); font-size: 12.5px; line-height: 1.45; }
 .evidence-note { color: var(--muted); font-size: 13px; margin: 12px 0 0; }
+.integrity-strip {
+  color: var(--text);
+  font-size: 13.5px;
+  margin: 12px 0 0;
+  padding: 10px 12px;
+  background: var(--panel-2);
+  border: 1px dashed var(--cyan);
+  border-radius: var(--radius);
+  line-height: 1.55;
+}
 
 /* Top picks */
 .toppicks { margin-bottom: 18px; }
