@@ -11,7 +11,7 @@
 // The program never reads a network. Its only inputs are the snapshot file and the
 // local dashboard/ and screenshots/ trees; everything the dashboard shows is in
 // board.json and data.js, so the two always agree.
-import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { boardIssue, buildRadar, dashboardTokens, dataScript, parseSnapshot, MODEL_VERSION } from './lib/model.ts';
@@ -89,6 +89,9 @@ const dash = copyFiles(join(here, 'dashboard'), join(out, 'dashboard'));
     process.stderr.write(`token radar: dashboard/index.html still holds ${leftover[0]}\n`);
     process.exit(1);
   }
+  // The dashboard was copied out of the read-only repository, so the copy is
+  // read-only too: make it writable before writing the injected HTML over it.
+  chmodSync(indexPath, 0o644);
   writeFileSync(indexPath, html);
 }
 const shots = copyFiles(join(here, 'screenshots'), join(out, 'screenshots'));
