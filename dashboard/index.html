@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Token Radar — pre-token protocols ranked by implied launch value</title>
+<title>Token Radar — pre-token protocols ranked by expected launch value</title>
 <link rel="stylesheet" href="app.css">
 </head>
 <body>
@@ -11,7 +11,7 @@
   <div class="masthead-inner">
     <div>
       <h1><span class="radar-dot" aria-hidden="true"></span>Token Radar</h1>
-      <p class="tagline">Every protocol that could still launch a token, ranked by what its launch would be worth.</p>
+      <p class="tagline">Every protocol that could still launch a token, ranked by <strong>expected value</strong> — what its launch would be worth, times how likely it is to launch at all.</p>
     </div>
     <div class="masthead-meta">
       <p><span class="label">Snapshot</span> <span id="asOf">—</span></p>
@@ -22,11 +22,23 @@
 </header>
 
 <main>
+  <section class="evidence" id="evidence" aria-label="Validation evidence">
+    <h2>Evidence first: what was tested, and what it scored</h2>
+    <div class="evidence-grid" id="evidenceGrid"></div>
+    <p class="evidence-note" id="evidenceNote"></p>
+  </section>
+
   <section class="stats" id="stats" aria-label="Board summary"></section>
+
+  <section class="toppicks" id="toppicks" aria-label="Top picks">
+    <h2>Top picks</h2>
+    <ol class="picks" id="picks"></ol>
+  </section>
 
   <nav class="tabs" aria-label="Views">
     <button class="tab active" data-tab="board" type="button">Pre-token board</button>
     <button class="tab" data-tab="live" type="button">Live tokens <span class="tab-note">already trading</span></button>
+    <button class="tab" data-tab="audit" type="button">Audit <span class="tab-note">758 of 758</span></button>
     <button class="tab" data-tab="method" type="button">How the radar works</button>
   </nav>
 
@@ -36,8 +48,11 @@
       <label>Category <select id="category"><option value="">All categories</option></select></label>
       <label>Chain <select id="chain"><option value="">All chains</option></select></label>
       <label class="check"><input id="watchlistOnly" type="checkbox"> Watchlist only</label>
+      <label class="check"><input id="farmOnly" type="checkbox"> FARM verdicts only</label>
       <label>Sort <select id="sort">
-        <option value="implied">Implied launch value</option>
+        <option value="implied">Expected value</option>
+        <option value="value">Value if launched</option>
+        <option value="odds">Token odds</option>
         <option value="tvl">TVL</option>
         <option value="change">7-day change</option>
         <option value="age">Age with no token</option>
@@ -52,21 +67,22 @@
             <th data-sort="rank">#</th>
             <th data-sort="name">Protocol</th>
             <th data-sort="category">Category</th>
-            <th data-sort="chains">Chains</th>
             <th data-sort="tvl" class="num">TVL</th>
-            <th data-sort="change" class="num">7-day</th>
-            <th data-sort="age" class="num">Age</th>
-            <th data-sort="implied" class="num">Implied launch value</th>
+            <th data-sort="value" class="num">Value if launched</th>
+            <th data-sort="odds" class="num">Token odds</th>
+            <th data-sort="implied" class="num">Expected value</th>
+            <th class="num">Rank range</th>
+            <th>Farm verdict</th>
           </tr>
         </thead>
         <tbody id="boardBody"></tbody>
       </table>
     </div>
-    <p class="hint">Click a row for the protocol's detail: the model's arithmetic and its six-step farm plan.</p>
+    <p class="hint">Click a row for the protocol's detail: value, odds, expected value, bootstrap rank range, and its costed farm plan with a verdict.</p>
   </section>
 
   <section id="view-live" class="view" hidden>
-    <p class="live-intro">These protocols <strong>already have a token that trades</strong>. They are not on the board and their market caps are the market's own values, not the radar's. They are here so you can see what the board is not: a protocol with a token is no longer a launch.</p>
+    <p class="live-intro">These protocols <strong>already have a token that trades</strong>. They are not on the board and their market caps are the market's own values, not the radar's. They are here so you can see what the board is not: a protocol with a token is no longer a launch. They are also the training set the size curve was fitted on.</p>
     <div class="table-wrap">
       <table id="liveTable">
         <thead>
@@ -80,21 +96,50 @@
     </div>
   </section>
 
+  <section id="view-audit" class="view" hidden>
+    <h2>All 758 protocols, accounted for</h2>
+    <p id="auditText"></p>
+    <div class="table-wrap">
+      <table id="auditTable">
+        <thead>
+          <tr><th>Bucket</th><th class="num">Count</th><th>What it is</th></tr>
+        </thead>
+        <tbody id="auditBody"></tbody>
+      </table>
+    </div>
+    <h3>Why the set-asides are set aside</h3>
+    <div class="table-wrap">
+      <table id="reasonTable">
+        <thead>
+          <tr><th>Reason</th><th class="num">Count</th><th>Largest by TVL</th></tr>
+        </thead>
+        <tbody id="reasonBody"></tbody>
+      </table>
+    </div>
+  </section>
+
   <section id="view-method" class="view" hidden>
     <h2>How the radar works</h2>
     <p>A protocol makes the board when it records <strong>no token</strong> (no market cap, no CoinGecko id, no symbol) and is <strong>not a wrapped, staked or bridged product</strong> of a token that already trades. Bridges, liquid staking, liquid restaking, restaked BTC, centralised exchanges, names containing the whole word wrapped, staked or staking, names that start with an exchange name, and names that end in a version marker are all left off. The snapshot's 40-slug watchlist is the floor, not the ceiling: the board ranks every rankable protocol in the snapshot, above the floor as well as below it.</p>
-    <h3>The implied value</h3>
-    <p>Implied value follows only from the snapshot's own figures, never from a name:</p>
-    <pre>base       = TVL × 0.30
-growth     = clamp(7-day change, −50%, +150%)
-growth ×   = 1 + growth × 0.60
-maturity × = 0.70 + min(age, 1095 days) ÷ 1095 × 0.30
-breadth ×  = 1 + 0.03 × min(chains, 5)
-implied    = base × growth × maturity × breadth</pre>
-    <p>The launch multiple of 0.30 on TVL is the model's one judgement call, stated here: a token's fully diluted value at launch tends to price at a fraction of the value already locked in the protocol. Growth rewards momentum, maturity rewards a long track record with no token yet, breadth rewards protocols live on more chains. Age unknown counts as 365 days. Nothing about a protocol's name is special-cased.</p>
-    <h3>The farm plans</h3>
-    <p>Each protocol's six steps are derived from its own record — its category, its chains, its TVL and its age — not from a hand-written list of names. The capital scales with TVL, the hold window scales with age, and the action matches the category: supply to a lender, provide liquidity to a DEX, deposit into a vault, stake, mint, hedge or vote. Every step carries a cost and a time.</p>
-    <p class="disclaimer">Implied value is a ranking aid, not a prediction. A protocol may never issue a token, and farming it costs gas and time; never farm with money you cannot afford to lose, and never pay to claim an airdrop.</p>
+    <h3>The ranking: expected value, not raw size</h3>
+    <p><strong>Expected value = value if launched × token odds.</strong> A giant protocol that will probably never launch ranks below a smaller one that probably will. Both terms are fitted from the snapshot at run time — nothing is a hand-picked multiple, and no protocol name is special-cased.</p>
+    <h3>The size curve</h3>
+    <p>{{MODEL_SIZE}}</p>
+    <p>The point of fitting instead of assuming: a flat multiple says value scales one-for-one with TVL, and the traded tokens say it does not. At the top of the board the fitted curve values a $2.8B-TVL protocol near $100M, where a flat 0.30 multiple would have claimed over $800M.</p>
+    <h3>Token odds</h3>
+    <p>{{MODEL_ODDS}}</p>
+    <p>Read the odds for what they are. The snapshot carries no launch dates, so there is no observed launch history to learn a hazard rate from. The odds are a peer cross-section propensity: how often protocols with this profile — this size, age, chain count, growth and category — have a token. A protocol that has survived a long time without a token while its peers launched scores high, which is exactly the "overdue launch" profile airdrop farmers look for; a fast-growing young protocol scores lower, because its peers mostly have not launched yet either.</p>
+    <h3>Held-out validation</h3>
+    <p>{{VALIDATION_SIZE}}</p>
+    <p>{{VALIDATION_ODDS}}</p>
+    <p>Rank ranges come from 100 bootstrap resamples: both terms are refitted on resampled data and the board re-ranked, and each row carries its 5th–95th percentile rank. Wide ranges mean the data does not separate those protocols; the board still has to order them, and the range says how much that order could move.</p>
+    <h3>The audit</h3>
+    <p>{{AUDIT_TEXT}}</p>
+    <h3>The farm plans and their verdicts</h3>
+    <p>Each protocol's six steps are derived from its own record — its category, its chains, its TVL and its age — not from a hand-written list of names. The capital scales with TVL, the hold window scales with age, and the action matches the category: supply to a lender, provide liquidity to a DEX, deposit into a vault, stake, mint, hedge or vote. Every step carries a cost, a time and the risk that matters for that step.</p>
+    <p>{{FARM_SCENARIO}}</p>
+    <p><strong>Top picks, in words:</strong> {{TOP_PICKS}}</p>
+    <p class="disclaimer">Expected value is a ranking aid, not a prediction. A protocol may never issue a token, and farming it costs gas and time; never farm with money you cannot afford to lose, and never pay to claim an airdrop.</p>
   </section>
 </main>
 
@@ -104,7 +149,7 @@ implied    = base × growth × maturity × breadth</pre>
 </aside>
 
 <footer>
-  <p>Source: DefiLlama snapshot, <span id="asOfFooter">—</span>. Implied values are model outputs, not market prices. No network is needed to render this page.</p>
+  <p>Source: DefiLlama snapshot, <span id="asOfFooter">—</span>. Expected values are model outputs, not market prices. No network is needed to render this page.</p>
 </footer>
 
 <script src="../data.js"></script>
